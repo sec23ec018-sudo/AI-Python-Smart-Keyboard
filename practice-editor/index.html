@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="pykey-editor" content="official-local-practice-editor" />
+  <title>PyKey Local Practice Editor</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-pykey-official-editor="true">
+  <div class="page-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">Py</div>
+        <div>
+          <h1 class="brand-title">PyKey Local Practice Editor</h1>
+          <p class="brand-subtitle">Local-only Python sandbox with visible smart-keyboard controls</p>
+        </div>
+      </div>
+      <div class="status-group">
+        <span id="backend-pill" class="pill" data-tone="warning">
+          <span class="dot"></span>
+          <span id="backend-pill-text">Backend: Checking...</span>
+        </span>
+        <span id="automation-pill" class="pill" data-tone="info" role="status" aria-live="polite">
+          <span class="dot"></span>
+          <span id="automation-pill-text">Smart Keyboard: Idle</span>
+        </span>
+      </div>
+    </header>
+
+    <main class="workspace-grid">
+      <section class="panel editor-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Python Editor</h2>
+            <span id="editor-char-count" class="meta">0 chars</span>
+          </div>
+          <div class="toolbar">
+            <button id="btn-validate" type="button" class="btn btn-secondary">Validate Syntax</button>
+            <button id="btn-run" type="button" class="btn btn-primary">Run Code</button>
+            <button id="btn-clear" type="button" class="btn btn-ghost">Clear</button>
+            <button id="btn-reset" type="button" class="btn btn-ghost">Reset</button>
+          </div>
+        </div>
+
+        <div class="editor-container">
+          <div id="line-numbers" class="line-numbers" aria-hidden="true">1</div>
+          <div class="code-stage">
+            <pre id="code-highlight-layer" class="code-highlight-layer" aria-hidden="true"><code id="code-highlight-content"></code></pre>
+            <textarea
+              id="practice-code-editor"
+              data-pykey-editor="true"
+              class="code-textarea"
+              spellcheck="false"
+              autocapitalize="off"
+              autocomplete="off"
+              autocorrect="off"
+              aria-label="Python code editor"
+              placeholder="# Write or insert Python 3 code here..."
+            ></textarea>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side-panels">
+        <section class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Standard Input (stdin)</h2>
+          </div>
+          <textarea
+            id="stdin-input"
+            class="io-textarea"
+            placeholder="Optional input passed to input() / sys.stdin..."
+          ></textarea>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Expected Output (Optional)</h2>
+          </div>
+          <textarea
+            id="expected-output-input"
+            class="io-textarea"
+            placeholder="Optional expected stdout for pass/fail check..."
+          ></textarea>
+        </section>
+
+        <section class="panel output-panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Validation & Execution Results</h2>
+            <span id="result-badge" class="pill" data-tone="info">
+              <span class="dot"></span>
+              <span id="result-badge-text">Ready</span>
+            </span>
+          </div>
+          <div id="result-meta" class="meta">Run syntax validation or execute code against the local FastAPI backend.</div>
+          <pre id="stdout-output" class="output-box">No output yet.</pre>
+          <pre id="stderr-output" class="output-box error-box hidden"></pre>
+          <div id="security-notice" class="security-note hidden"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+  <script src="editor.js"></script>
+</body>
+</html>
