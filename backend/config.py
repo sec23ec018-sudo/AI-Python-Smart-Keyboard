@@ -48,9 +48,9 @@ def _resolve_gemini_api_key() -> str:
 
 
 def _resolve_gemini_model() -> str:
-    model = os.getenv("GEMINI_MODEL") or os.getenv("AI_MODEL") or "gemini-2.5-flash"
+    model = os.getenv("GEMINI_MODEL") or os.getenv("AI_MODEL") or "gemini-3.5-flash-lite"
     if model.strip().lower() in {"", "your_model_name_placeholder", "unconfigured"}:
-        return "gemini-2.5-flash"
+        return "gemini-3.5-flash-lite"
     return model.strip()
 
 
