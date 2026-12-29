@@ -9,6 +9,7 @@ An educational Python coding companion that combines a **Chrome Extension (Manif
 ## Table of Contents
 
 - [1. Overview & Motivation](#1-overview--motivation)
+- [Application Screenshots](#application-screenshots)
 - [2. Main Features](#2-main-features)
 - [3. Technology Stack](#3-technology-stack)
 - [4. System Architecture](#4-system-architecture)
@@ -40,6 +41,14 @@ Learners and developers practicing Python often switch back and forth between pr
 - **Python learners & students** practicing algorithmic problems with guided explanations and step-by-step code walkthroughs.
 - **Technical educators & presenters** demonstrating Python solutions live at controlled typing speeds (`Demo`, `Slow`, `Normal`, `Fast`).
 - **Developers** prototyping small Python snippets locally with instant AST checks and isolated `stdin`/`stdout` test runs.
+
+---
+
+## Application Screenshots
+
+![PyKey Companion Overview](screenshots/pykey-overview.png)
+
+*PyKey Companion interface showing the local Python practice editor alongside the Chrome Extension Side Panel with problem analysis, generated code, and Smart Keyboard controls.*
 
 ---
 
