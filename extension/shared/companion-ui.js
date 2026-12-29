@@ -99,8 +99,21 @@ export function initCompanionUI({ mode }) {
     generatedCode: "",
     explanation: "",
     analysis: null,
+    activeWindowId: null,
     isBusy: false
   };
+
+  async function cacheActiveWindowId() {
+    if (!chrome?.tabs?.query) return;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab && typeof tab.windowId === "number") {
+        uiState.activeWindowId = tab.windowId;
+      }
+    } catch {
+      // Ignore prefetch errors; handled on click if unavailable.
+    }
+  }
 
   function showAlert(message, tone = "error") {
     el.alertMessage.textContent = message;
@@ -227,6 +240,8 @@ export function initCompanionUI({ mode }) {
   }
 
   async function refreshConnectivity() {
+    cacheActiveWindowId();
+
     try {
       const health = await chrome.runtime.sendMessage({
         type: "CHECK_BACKEND_HEALTH",
@@ -330,10 +345,25 @@ export function initCompanionUI({ mode }) {
   el.refreshStatusBtn.addEventListener("click", refreshConnectivity);
 
   if (el.openSidePanelBtn) {
-    el.openSidePanelBtn.addEventListener("click", async () => {
-      const res = await chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL" });
-      if (!res?.ok) {
-        showAlert(res?.error || "Could not open side panel.", "error");
+    el.openSidePanelBtn.addEventListener("click", () => {
+      if (!chrome?.sidePanel?.open) {
+        showAlert("Side panel API is unavailable in this browser context.", "error");
+        return;
+      }
+      if (typeof uiState.activeWindowId !== "number") {
+        cacheActiveWindowId();
+        showAlert("Active Chrome window is not ready yet. Please click Side Panel again.", "error");
+        return;
+      }
+      try {
+        const openResult = chrome.sidePanel.open({ windowId: uiState.activeWindowId });
+        if (openResult && typeof openResult.catch === "function") {
+          openResult.catch((err) => {
+            showAlert(err?.message || "Could not open side panel.", "error");
+          });
+        }
+      } catch (err) {
+        showAlert(err?.message || "Could not open side panel.", "error");
       }
     });
   }
@@ -502,6 +532,8 @@ export function initCompanionUI({ mode }) {
     updateStatusPills();
     updateButtonStates();
   });
+
+  cacheActiveWindowId();
 
   chrome.storage.local
     .get(["question", "analysis", "generatedCode", "explanation", "keyboardState", "typedChars", "totalChars"])

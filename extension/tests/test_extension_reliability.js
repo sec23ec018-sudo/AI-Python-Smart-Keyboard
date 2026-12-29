@@ -222,5 +222,118 @@ function createBackgroundHarness() {
   const blockedThirdParty = await bg.send({ type: "START_TYPING", code: "print(1)" });
   assert.strictEqual(blockedThirdParty.ok, false);
 
+  // 5. Side Panel button calls chrome.sidePanel.open synchronously inside click handler
+  function createMockElement() {
+    const listeners = {};
+    const classes = new Set();
+    return {
+      listeners,
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        contains: (c) => classes.has(c),
+        toggle: (c, force) => {
+          const shouldAdd = force !== undefined ? Boolean(force) : !classes.has(c);
+          if (shouldAdd) classes.add(c);
+          else classes.delete(c);
+          return shouldAdd;
+        }
+      },
+      dataset: {},
+      style: {},
+      value: "",
+      textContent: "",
+      innerHTML: "",
+      disabled: false,
+      checked: false,
+      focus() {},
+      appendChild() {},
+      addEventListener(ev, fn) {
+        listeners[ev] = fn;
+      }
+    };
+  }
+
+  const elements = {};
+  const getEl = (id) => {
+    if (!elements[id]) elements[id] = createMockElement();
+    return elements[id];
+  };
+
+  let sidePanelOpenCalls = [];
+  let runtimeMessages = [];
+  let sidePanelShouldReject = false;
+
+  const uiSandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    AbortController,
+    fetch: async () => ({ ok: true, json: async () => ({}) }),
+    window: { addEventListener() {} },
+    document: {
+      hidden: false,
+      body: createMockElement(),
+      getElementById: getEl,
+      createElement: () => createMockElement(),
+      addEventListener() {}
+    },
+    chrome: {
+      tabs: {
+        query: async () => [{ id: 101, windowId: 777, url: "http://127.0.0.1:8000/practice-editor/" }]
+      },
+      sidePanel: {
+        open(opts) {
+          sidePanelOpenCalls.push(opts);
+          if (sidePanelShouldReject) {
+            return Promise.reject(new Error("Simulated sidePanel failure"));
+          }
+          return Promise.resolve();
+        }
+      },
+      runtime: {
+        sendMessage: async (msg) => {
+          runtimeMessages.push(msg);
+          return { ok: true };
+        }
+      },
+      storage: {
+        local: {
+          get: async () => ({}),
+          set: async () => {}
+        },
+        onChanged: { addListener() {} }
+      }
+    }
+  };
+
+  const companionSource = fs
+    .readFileSync("extension/shared/companion-ui.js", "utf8")
+    .replace(/^export\s+/m, "");
+  vm.runInNewContext(`${companionSource}\ninitCompanionUI({ mode: "popup" });`, uiSandbox);
+
+  // Allow initial cacheActiveWindowId() microtask to resolve before user clicks
+  await new Promise((r) => setTimeout(r, 20));
+
+  const clickHandler = elements["open-sidepanel-btn"].listeners.click;
+  assert.strictEqual(typeof clickHandler, "function", "Side Panel button must have a click handler");
+
+  // Synchronous check: sidePanel.open must be called immediately within clickHandler()
+  clickHandler();
+  assert.strictEqual(sidePanelOpenCalls.length, 1, "sidePanel.open must be called synchronously on click");
+  assert.strictEqual(sidePanelOpenCalls[0].windowId, 777);
+  assert.strictEqual(
+    runtimeMessages.some((m) => m.type === "OPEN_SIDE_PANEL"),
+    false,
+    "Must not delegate OPEN_SIDE_PANEL via runtime.sendMessage"
+  );
+
+  // Error handling check: rejected promise from sidePanel.open shows alert
+  sidePanelShouldReject = true;
+  clickHandler();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.strictEqual(elements["alert-message"].textContent, "Simulated sidePanel failure");
+  assert.strictEqual(elements["alert-box"].classList.contains("hidden"), false);
+
   console.log("All Milestone 8 extension reliability & compatibility tests PASSED");
 })();

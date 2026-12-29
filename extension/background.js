@@ -151,23 +151,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "OPEN_SIDE_PANEL") {
-    (async () => {
-      try {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab && tab.windowId !== undefined && chrome.sidePanel?.open) {
-          await chrome.sidePanel.open({ windowId: tab.windowId });
-          sendResponse({ ok: true });
-        } else {
-          sendResponse({ ok: false, error: "Side panel API unavailable in this browser context." });
-        }
-      } catch (err) {
-        sendResponse({ ok: false, error: err?.message || "Failed to open side panel." });
-      }
-    })();
-    return true;
-  }
-
   if (
     message.type === "PING_EDITOR" ||
     message.type === "START_TYPING" ||
