@@ -9,6 +9,7 @@ but they are NOT a complete OS/container security sandbox.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,34 @@ def _truncate_text(text: str, max_bytes: int) -> Tuple[str, bool]:
 
 def _normalize_output(text: str) -> str:
     return text.replace("\r\n", "\n").rstrip()
+
+
+def _terminate_process_tree(proc: subprocess.Popen) -> None:
+    """Best-effort termination of the subprocess (and its children) after a timeout."""
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        else:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:
+                proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except Exception:
+        pass
 
 
 def run_controlled_test(
@@ -89,6 +118,7 @@ def run_controlled_test(
             text=True,
             encoding="utf-8",
             errors="replace",
+            start_new_session=(os.name != "nt"),
         )
 
         try:
@@ -141,8 +171,12 @@ def run_controlled_test(
             )
 
         except subprocess.TimeoutExpired:
-            proc.kill()
-            partial_out, partial_err = proc.communicate()
+            _terminate_process_tree(proc)
+            try:
+                partial_out, partial_err = proc.communicate(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                partial_out, partial_err = "", ""
             elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
             actual_out, out_trunc = _truncate_text(partial_out or "", max_output_bytes)
             err_out, err_trunc = _truncate_text(partial_err or "", max_output_bytes)

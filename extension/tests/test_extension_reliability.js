@@ -210,8 +210,13 @@ function createBackgroundHarness() {
   const postDetach = await detachHarness.send({ type: "PING_EDITOR" });
   assert.strictEqual(postDetach.state, "stopped");
 
-  // 4. Background origin guard & tab refresh reset
+  // 4. Background origin guard, health check, & tab refresh reset
   const bg = createBackgroundHarness();
+  const okHealth = await bg.send({ type: "CHECK_BACKEND_HEALTH", backendUrl: "http://127.0.0.1:8000" });
+  assert.strictEqual(okHealth.ok, true);
+  const blockedHealth = await bg.send({ type: "CHECK_BACKEND_HEALTH", backendUrl: "https://example.com" });
+  assert.strictEqual(blockedHealth.ok, false);
+
   const okPing = await bg.send({ type: "PING_EDITOR" });
   assert.strictEqual(okPing.ok, true);
   bg.fireTabUpdated(101, { status: "loading" });
@@ -219,6 +224,10 @@ function createBackgroundHarness() {
   assert.strictEqual(bg.stored.typedChars, 0);
 
   bg.setActiveTab({ id: 202, url: "https://www.skillrack.com/faces/candidate/code.xhtml" });
+  const allowedSkillRack = await bg.send({ type: "PING_EDITOR" });
+  assert.strictEqual(allowedSkillRack.ok, true);
+
+  bg.setActiveTab({ id: 203, url: "https://example.com/problem" });
   const blockedThirdParty = await bg.send({ type: "START_TYPING", code: "print(1)" });
   assert.strictEqual(blockedThirdParty.ok, false);
 
@@ -263,13 +272,55 @@ function createBackgroundHarness() {
   let sidePanelOpenCalls = [];
   let runtimeMessages = [];
   let sidePanelShouldReject = false;
+  let fetchCalls = [];
+  const uiStoredState = {};
+  const storageChangedListeners = [];
+  const uiRuntimeListeners = [];
+  let mockEditorStateResponse = {
+    ok: true,
+    code: "x = float(input())\ny = float(input())",
+    cursor: { row: 1, column: 18 }
+  };
+
+  let mockReadQuestionResponse = {
+    ok: true,
+    question:
+      "ProgramID- 2735 SKILLRACK\nThe following program has errors caused due to case sensitivity of Python. Edit the lines to resolve the error.",
+    detectedMode: "edit_existing_code"
+  };
 
   const uiSandbox = {
     console,
     setTimeout,
     clearTimeout,
     AbortController,
-    fetch: async () => ({ ok: true, json: async () => ({}) }),
+    fetch: async (url, opts) => {
+      fetchCalls.push({ url, opts });
+      if (url.endsWith("/api/v1/analyze")) {
+        return {
+          ok: true,
+          json: async () => ({
+            problem_title: "Float Addition 2734",
+            problem_description: "Add two floats",
+            input_format: "Two floats",
+            output_format: "Sum",
+            edge_cases: []
+          })
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          code: "print(round(x + y, 3))",
+          completion_mode: "fill_missing_lines",
+          insertion_row: 2,
+          approach: "Round sum",
+          explanation: "Prints round(x + y, 3)",
+          time_complexity: "O(1)",
+          space_complexity: "O(1)"
+        })
+      };
+    },
     window: { addEventListener() {} },
     document: {
       hidden: false,
@@ -292,17 +343,34 @@ function createBackgroundHarness() {
         }
       },
       runtime: {
+        onMessage: {
+          addListener(fn) {
+            uiRuntimeListeners.push(fn);
+          }
+        },
         sendMessage: async (msg) => {
           runtimeMessages.push(msg);
+          if (msg.type === "GET_EDITOR_STATE") {
+            return mockEditorStateResponse;
+          }
+          if (msg.type === "READ_QUESTION") {
+            return mockReadQuestionResponse;
+          }
           return { ok: true };
         }
       },
       storage: {
         local: {
-          get: async () => ({}),
-          set: async () => {}
+          get: async () => ({ ...uiStoredState }),
+          set: async (obj) => {
+            Object.assign(uiStoredState, obj);
+          }
         },
-        onChanged: { addListener() {} }
+        onChanged: {
+          addListener(fn) {
+            storageChangedListeners.push(fn);
+          }
+        }
       }
     }
   };
@@ -334,6 +402,190 @@ function createBackgroundHarness() {
   await new Promise((r) => setTimeout(r, 10));
   assert.strictEqual(elements["alert-message"].textContent, "Simulated sidePanel failure");
   assert.strictEqual(elements["alert-box"].classList.contains("hidden"), false);
+
+  // 6. Fill Missing Lines UI flow: repeated generation, fresh GET_EDITOR_STATE, and no silent downgrade
+  elements["question-input"].value =
+    "Insert missing lines to print sum of two floats rounded to 3 decimals.";
+  elements["generation-mode-select"].value = "fill_missing_lines";
+  elements["generation-mode-select"].listeners.change();
+  assert.strictEqual(uiStoredState.generationMode, "fill_missing_lines");
+
+  // First generation attempt
+  fetchCalls = [];
+  await elements["generate-btn"].listeners.click();
+  const genCall = fetchCalls.find((c) => c.url.endsWith("/api/v1/generate"));
+  assert.ok(genCall, "Generate button must call /api/v1/generate");
+  const genBody = JSON.parse(genCall.opts.body);
+  assert.strictEqual(genBody.mode, "fill_missing_lines");
+  assert.strictEqual(genBody.existing_code, "x = float(input())\ny = float(input())");
+  assert.strictEqual(elements["code-preview"].textContent, "print(round(x + y, 3))");
+
+  // Second generation attempt with updated editor content must stay fill_missing_lines and fetch fresh code
+  mockEditorStateResponse = {
+    ok: true,
+    code: "a = int(input())\nb = int(input())",
+    cursor: { row: 1, column: 16 }
+  };
+  fetchCalls = [];
+  await elements["generate-btn"].listeners.click();
+  const genBody2 = JSON.parse(fetchCalls[0].opts.body);
+  assert.strictEqual(genBody2.mode, "fill_missing_lines");
+  assert.strictEqual(genBody2.existing_code, "a = int(input())\nb = int(input())");
+
+  // Storage sync between Popup & Side Panel via chrome.storage.onChanged
+  storageChangedListeners.forEach((fn) =>
+    fn({ generationMode: { newValue: "complete_program" } }, "local")
+  );
+  assert.strictEqual(elements["generation-mode-select"].value, "complete_program");
+
+  // Complete Program mode works normally when selected
+  fetchCalls = [];
+  await elements["generate-btn"].listeners.click();
+  const completeBody = JSON.parse(fetchCalls[0].opts.body);
+  assert.strictEqual(completeBody.mode, "complete_program");
+  assert.strictEqual(completeBody.existing_code, null);
+
+  // Switch back to fill_missing_lines and test empty editor & editor read failure (must NOT silently downgrade)
+  elements["generation-mode-select"].value = "fill_missing_lines";
+  elements["generation-mode-select"].listeners.change();
+
+  mockEditorStateResponse = { ok: true, code: "   ", cursor: { row: 0, column: 0 } };
+  fetchCalls = [];
+  await elements["generate-btn"].listeners.click();
+  assert.strictEqual(fetchCalls.length, 0, "Must not silently downgrade when editor is empty");
+  assert.ok(elements["alert-message"].textContent.includes("No starter code found"));
+
+  mockEditorStateResponse = { ok: false, error: "Editor unreachable" };
+  fetchCalls = [];
+  await elements["generate-btn"].listeners.click();
+  assert.strictEqual(fetchCalls.length, 0, "Must not silently generate complete_program when editor read fails");
+  assert.strictEqual(elements["alert-message"].textContent, "Editor unreachable");
+
+  // 7. Storage restoration race: user changes dropdown before storage.local.get resolves -> user choice wins
+  let resolveSlowGet = null;
+  const raceElements = {};
+  const getRaceEl = (id) => {
+    if (!raceElements[id]) raceElements[id] = createMockElement();
+    return raceElements[id];
+  };
+  const raceSandbox = {
+    ...uiSandbox,
+    document: {
+      hidden: false,
+      body: createMockElement(),
+      getElementById: getRaceEl,
+      createElement: () => createMockElement(),
+      addEventListener() {}
+    },
+    chrome: {
+      ...uiSandbox.chrome,
+      storage: {
+        local: {
+          get: () =>
+            new Promise((resolve) => {
+              resolveSlowGet = resolve;
+            }),
+          set: async () => {}
+        },
+        onChanged: { addListener() {} }
+      }
+    }
+  };
+  vm.runInNewContext(`${companionSource}\ninitCompanionUI({ mode: "sidepanel" });`, raceSandbox);
+  raceElements["generation-mode-select"].value = "fill_missing_lines";
+  raceElements["generation-mode-select"].listeners.change();
+  resolveSlowGet({ generationMode: "complete_program" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.strictEqual(
+    raceElements["generation-mode-select"].value,
+    "fill_missing_lines",
+    "Stale storage restoration must not overwrite user's selected mode"
+  );
+
+  // 8. Auto mode: classifies missing-line vs complete-program and falls back when uncertain
+  mockEditorStateResponse = {
+    ok: true,
+    code: "x = float(input())\ny = float(input())",
+    cursor: { row: 1, column: 18 }
+  };
+  elements["generation-mode-select"].value = "auto";
+  elements["generation-mode-select"].listeners.change();
+  elements["question-input"].value =
+    "Insert the missing lines of code so that the program prints x + y.";
+  fetchCalls = [];
+  await elements["generate-btn"].listeners.click();
+  const autoMissingBody = JSON.parse(fetchCalls[0].opts.body);
+  assert.strictEqual(autoMissingBody.mode, "fill_missing_lines");
+  assert.strictEqual(autoMissingBody.existing_code, "x = float(input())\ny = float(input())");
+
+  elements["question-input"].value = "Write a Python program to find the factorial of N.";
+  fetchCalls = [];
+  await elements["generate-btn"].listeners.click();
+  const autoCompleteBody = JSON.parse(fetchCalls[0].opts.body);
+  assert.strictEqual(autoCompleteBody.mode, "complete_program");
+  assert.strictEqual(autoCompleteBody.existing_code, null);
+
+  // 9. Regression: Switching from ProgramID 2734 to ProgramID 2735 invalidates stale analysis & generated code
+  elements["question-input"].value =
+    "ProgramID- 2734 SKILLRACK\nInsert the missing lines to add two floats.";
+  elements["question-input"].listeners.input();
+  await elements["analyze-btn"].listeners.click();
+  assert.strictEqual(
+    elements["analysis-section"].classList.contains("hidden"),
+    false,
+    "ProgramID 2734 analysis should be populated"
+  );
+
+  // Now switch to ProgramID 2735 via Read Question without restarting extension
+  mockEditorStateResponse = {
+    ok: true,
+    code: "print (fruitName)\nprint (vegetableName)\nprint (moviename)",
+    cursor: { row: 2, column: 0 }
+  };
+  await elements["read-question-btn"].listeners.click();
+  assert.strictEqual(
+    elements["analysis-section"].classList.contains("hidden"),
+    true,
+    "Previous ProgramID 2734 analysis must be cleared on new Read Question"
+  );
+  assert.strictEqual(
+    elements["code-preview"].textContent,
+    "",
+    "Previous generated code must be cleared on new Read Question"
+  );
+
+  fetchCalls = [];
+  await elements["generate-btn"].listeners.click();
+  const gen2735 = JSON.parse(fetchCalls[0].opts.body);
+  assert.strictEqual(gen2735.mode, "edit_existing_code");
+  assert.strictEqual(gen2735.analysis, null, "Stale 2734 analysis must NOT be sent for 2735");
+  assert.ok(gen2735.question.includes("ProgramID- 2735"));
+  assert.strictEqual(
+    gen2735.existing_code,
+    "print (fruitName)\nprint (vegetableName)\nprint (moviename)"
+  );
+
+  // 10. Regression: CHALLENGE_CHANGED_EVENT (ProgramID 11008 -> 11009) invalidates previous answers & analysis
+  await elements["analyze-btn"].listeners.click();
+  assert.strictEqual(elements["analysis-section"].classList.contains("hidden"), false);
+  uiRuntimeListeners.forEach((fn) =>
+    fn({
+      type: "CHALLENGE_CHANGED_EVENT",
+      programId: "11009",
+      editorType: "skillrack_challenge_code",
+      editorLabel: "SkillRack Challenge Code Editor"
+    })
+  );
+  assert.strictEqual(
+    elements["analysis-section"].classList.contains("hidden"),
+    true,
+    "CHALLENGE_CHANGED_EVENT must clear previous ProgramID analysis"
+  );
+  assert.strictEqual(
+    elements["code-preview"].textContent,
+    "",
+    "CHALLENGE_CHANGED_EVENT must clear previous ProgramID generated code"
+  );
 
   console.log("All Milestone 8 extension reliability & compatibility tests PASSED");
 })();

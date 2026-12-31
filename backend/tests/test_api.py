@@ -77,6 +77,7 @@ def _make_client(
         ai_provider="gemini",
         gemini_model="gemini-2.5-flash",
         allowed_origins=["http://127.0.0.1:5500", "http://localhost:5500"],
+        validator_enable_subprocess_execution=True,
     )
     transport = httpx.MockTransport(handler) if handler is not None else None
     gemini_client = GeminiClient(
@@ -95,7 +96,7 @@ def test_health_endpoint() -> None:
     data = response.json()
     assert data["status"] == "ok"
     assert data["app_name"] == "PyKey Companion API"
-    assert data["version"] == "0.6.0"
+    assert data["version"] == "0.7.0"
     assert data["environment"] == "test"
 
 
@@ -109,7 +110,7 @@ def test_status_endpoint_hides_secrets() -> None:
     assert data["ai_configured"] is True
     assert data["ai_provider"] == "gemini"
     assert data["ai_model"] == "gemini-2.5-flash"
-    assert data["validator_execution_enabled"] is False
+    assert data["validator_execution_enabled"] is True
     assert data["cors_origins_count"] == 2
 
 
@@ -354,3 +355,217 @@ def test_swagger_ui_available() -> None:
     assert docs_res.status_code == 200
     openapi_res = client.get("/openapi.json")
     assert openapi_res.status_code == 200
+
+
+def test_generate_fill_missing_lines_float_addition_deduplicates_starter_code() -> None:
+    payload = {
+        "code": "x = float(input())\ny = float(input())\nprint(round(x + y, 3))",
+        "insertion_row": 2,
+        "approach": "Add the two floats and round to 3 decimal places.",
+        "explanation": "Prints round(x + y, 3) using the existing x and y variables.",
+        "time_complexity": "O(1)",
+        "space_complexity": "O(1)",
+        "edge_case_handling": ["Handles floating-point rounding"],
+        "assumptions": [],
+    }
+    client = _make_client(handler=lambda _req: httpx.Response(200, json=_gemini_success_payload(payload)))
+    res = client.post(
+        "/api/v1/generate",
+        json={
+            "question": "Insert the missing lines to read two floats and print their sum rounded to 3 decimals.",
+            "mode": "fill_missing_lines",
+            "existing_code": "x = float(input())\ny = float(input())",
+            "cursor_row": 1,
+            "cursor_column": 18,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["completion_mode"] == "fill_missing_lines"
+    assert body["code"] == "print(round(x + y, 3))"
+    assert body["insertion_row"] == 2
+
+
+def test_generate_fill_missing_lines_program_2734_strips_commented_or_reformatted_starter() -> None:
+    payload = {
+        "code": "# Read two floats\nx = float(input().strip())\ny = float(input().strip())\nprint(round(x + y, 3))",
+        "insertion_row": 2,
+        "approach": "Print sum of x and y rounded to 3 decimals.",
+        "explanation": "Computes round(x + y, 3) using existing x and y.",
+        "time_complexity": "O(1)",
+        "space_complexity": "O(1)",
+        "edge_case_handling": [],
+        "assumptions": [],
+    }
+    client = _make_client(handler=lambda _req: httpx.Response(200, json=_gemini_success_payload(payload)))
+    res = client.post(
+        "/api/v1/generate",
+        json={
+            "question": "ProgramID- 2734 SKILLRACK\nInsert the missing lines of code so that the program accepts two float values and prints their sum rounded to 3 decimal places.",
+            "mode": "fill_missing_lines",
+            "existing_code": "x = float(input())\ny = float(input())",
+            "cursor_row": 1,
+            "cursor_column": 18,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["completion_mode"] == "fill_missing_lines"
+    assert body["code"] == "print(round(x + y, 3))"
+    assert "x = float" not in body["code"]
+    assert "y = float" not in body["code"]
+
+
+def test_generate_fill_missing_lines_integer_multiplication_and_middle_gap() -> None:
+    # Trailing integer multiplication
+    payload_end = {
+        "code": "print(a * b)",
+        "insertion_row": 2,
+        "approach": "Multiply a and b.",
+        "explanation": "Prints the product of a and b.",
+        "time_complexity": "O(1)",
+        "space_complexity": "O(1)",
+        "edge_case_handling": [],
+        "assumptions": [],
+    }
+    client_end = _make_client(handler=lambda _req: httpx.Response(200, json=_gemini_success_payload(payload_end)))
+    res_end = client_end.post(
+        "/api/v1/generate",
+        json={
+            "question": "Insert the missing lines so the program accepts two integers and prints their product.",
+            "mode": "fill_missing_lines",
+            "existing_code": "a = int(input())\nb = int(input())",
+            "cursor_row": 1,
+        },
+    )
+    assert res_end.status_code == 200
+    assert res_end.json()["code"] == "print(a * b)"
+    assert res_end.json()["insertion_row"] == 2
+
+    # Missing lines in the middle (blank line at row 2)
+    payload_mid = {
+        "code": "a = int(input())\nb = int(input())\nans = a * b\nprint(ans)",
+        "insertion_row": 2,
+        "approach": "Compute product in ans.",
+        "explanation": "Assigns a * b to ans before printing.",
+        "time_complexity": "O(1)",
+        "space_complexity": "O(1)",
+        "edge_case_handling": [],
+        "assumptions": [],
+    }
+    client_mid = _make_client(handler=lambda _req: httpx.Response(200, json=_gemini_success_payload(payload_mid)))
+    res_mid = client_mid.post(
+        "/api/v1/generate",
+        json={
+            "question": "Compute the product in ans.",
+            "mode": "fill_missing_lines",
+            "existing_code": "a = int(input())\nb = int(input())\n\nprint(ans)",
+            "cursor_row": 2,
+            "cursor_column": 0,
+        },
+    )
+    assert res_mid.status_code == 200
+    assert res_mid.json()["code"] == "ans = a * b"
+    assert res_mid.json()["insertion_row"] == 2
+
+
+def test_generate_empty_editor_falls_back_to_complete_program() -> None:
+    payload = {
+        "code": "a = int(input())\nb = int(input())\nprint(a + b)",
+        "approach": "Read two integers and print sum.",
+        "explanation": "Reads inputs and outputs sum.",
+        "time_complexity": "O(1)",
+        "space_complexity": "O(1)",
+        "edge_case_handling": [],
+        "assumptions": [],
+    }
+    client = _make_client(handler=lambda _req: httpx.Response(200, json=_gemini_success_payload(payload)))
+    res = client.post(
+        "/api/v1/generate",
+        json={
+            "question": "Write a complete Python program to add two integers.",
+            "mode": "fill_missing_lines",
+            "existing_code": "   ",
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["completion_mode"] == "complete_program"
+    assert body["insertion_row"] is None
+    assert "print(a + b)" in body["code"]
+
+
+def test_generate_edit_existing_code_mode_program_2735() -> None:
+    payload = {
+        "code": "print(fruitName)\nprint(vegetableName)\nprint(movieName)",
+        "approach": "Fix case sensitivity in variable name movieName.",
+        "explanation": "Corrected moviename to movieName to match the defined variable.",
+        "time_complexity": "O(1)",
+        "space_complexity": "O(1)",
+        "edge_case_handling": [],
+        "assumptions": [],
+    }
+    client = _make_client(handler=lambda _req: httpx.Response(200, json=_gemini_success_payload(payload)))
+    res = client.post(
+        "/api/v1/generate",
+        json={
+            "question": "ProgramID- 2735 SKILLRACK\nThe following program has errors caused due to case sensitivity of Python. Edit the lines to resolve the error.",
+            "mode": "edit_existing_code",
+            "existing_code": "print (fruitName)\nprint (vegetableName)\nprint (moviename)",
+            "cursor_row": 2,
+            "cursor_column": 0,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["completion_mode"] == "edit_existing_code"
+    assert "movieName" in body["code"]
+    assert "sys.stdin" not in body["code"]
+
+
+def test_generate_challenge_fill_blanks_valid_and_count_mismatch() -> None:
+    ok_payload = {
+        "blank_answers": ["int(input())", "int(input())", "a + b"],
+        "approach": "Read two integers and print their sum.",
+        "explanation": "Fills the 3 blanks in order.",
+        "time_complexity": "O(1)",
+        "space_complexity": "O(1)",
+        "edge_case_handling": [],
+        "assumptions": [],
+    }
+    client = _make_client(handler=lambda _req: httpx.Response(200, json=_gemini_success_payload(ok_payload)))
+    res = client.post(
+        "/api/v1/generate",
+        json={
+            "question": "Fill in the 3 blanks to read two integers and print their sum.",
+            "mode": "challenge_fill_blanks",
+            "challenge_template": "a = [[BLANK_0]]\nb = [[BLANK_1]]\nprint([[BLANK_2]])",
+            "blank_count": 3,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["completion_mode"] == "challenge_fill_blanks"
+    assert body["blank_answers"] == ["int(input())", "int(input())", "a + b"]
+
+    bad_payload = {
+        "blank_answers": ["int(input())", "int(input())"],
+        "approach": "Incomplete",
+        "explanation": "Only 2 answers.",
+        "time_complexity": "O(1)",
+        "space_complexity": "O(1)",
+        "edge_case_handling": [],
+        "assumptions": [],
+    }
+    bad_client = _make_client(handler=lambda _req: httpx.Response(200, json=_gemini_success_payload(bad_payload)))
+    bad_res = bad_client.post(
+        "/api/v1/generate",
+        json={
+            "question": "Fill in the 3 blanks to read two integers and print their sum.",
+            "mode": "challenge_fill_blanks",
+            "challenge_template": "a = [[BLANK_0]]\nb = [[BLANK_1]]\nprint([[BLANK_2]])",
+            "blank_count": 3,
+        },
+    )
+    assert bad_res.status_code == 502
+    assert bad_res.json()["error"] == "ai_invalid_response"

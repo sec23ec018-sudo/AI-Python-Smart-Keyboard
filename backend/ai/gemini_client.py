@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 
@@ -66,6 +67,49 @@ def _strip_markdown_fences(text: str) -> str:
     return cleaned
 
 
+def _extract_first_json_object(text: str) -> Optional[str]:
+    """Return the first balanced JSON object embedded in text, if any."""
+    start = text.find("{")
+    if start == -1:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : idx + 1]
+    return None
+
+
+def _collect_text_parts(content: Dict[str, Any]) -> List[str]:
+    parts = content.get("parts")
+    if not isinstance(parts, list):
+        return []
+    collected: List[str] = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        text = part.get("text")
+        if isinstance(text, str) and text.strip():
+            collected.append(text)
+    return collected
+
+
 class GeminiClient:
     """Async Gemini REST client using backend-only credentials."""
 
@@ -79,12 +123,16 @@ class GeminiClient:
         timeout_seconds: float = 30.0,
         max_output_tokens: int = 2048,
         transport: Optional[httpx.AsyncBaseTransport] = None,
+        max_retries: int = 2,
+        retry_backoff_seconds: float = 0.25,
     ) -> None:
         self._api_key = api_key.strip()
         self.model = model.strip() or "gemini-2.5-flash"
         self.timeout_seconds = timeout_seconds
         self.max_output_tokens = max_output_tokens
         self._transport = transport
+        self.max_retries = max(0, int(max_retries))
+        self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
 
     @property
     def is_configured(self) -> bool:
@@ -117,6 +165,29 @@ class GeminiClient:
             },
         }
 
+        last_error: Optional[GeminiClientError] = None
+        attempts = self.max_retries + 1
+        for attempt in range(attempts):
+            try:
+                return await self._request_once(url, headers, body)
+            except GeminiRateLimitError as exc:
+                last_error = exc
+            except GeminiTimeoutError as exc:
+                last_error = exc
+            except GeminiAPIError as exc:
+                # Authentication and client errors should not be retried.
+                if exc.message.startswith("Gemini API authentication failed") or "HTTP 4" in exc.message:
+                    raise
+                last_error = exc
+            if attempt < attempts - 1 and self.retry_backoff_seconds > 0:
+                await asyncio.sleep(self.retry_backoff_seconds * (2**attempt))
+
+        assert last_error is not None
+        raise last_error
+
+    async def _request_once(
+        self, url: str, headers: Dict[str, str], body: Dict[str, Any]
+    ) -> Dict[str, Any]:
         try:
             async with httpx.AsyncClient(
                 timeout=self.timeout_seconds,
@@ -143,7 +214,7 @@ class GeminiClient:
         return self._extract_json_text(payload)
 
     def _extract_json_text(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        candidates = payload.get("candidates")
+        candidates = payload.get("candidates") if isinstance(payload, dict) else None
         if not isinstance(candidates, list) or not candidates:
             raise GeminiResponseError("Gemini response contained no candidates.")
 
@@ -153,21 +224,29 @@ class GeminiClient:
 
         content = first_candidate.get("content")
         if not isinstance(content, dict):
+            block_reason = first_candidate.get("finishReason")
+            if isinstance(block_reason, str) and block_reason.upper() in {"SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT"}:
+                raise GeminiResponseError("Gemini blocked the response for safety reasons.")
             raise GeminiResponseError("Gemini candidate missing content.")
 
-        parts = content.get("parts")
-        if not isinstance(parts, list) or not parts:
-            raise GeminiResponseError("Gemini candidate content contained no parts.")
+        text_parts = _collect_text_parts(content)
+        if not text_parts:
+            raise GeminiResponseError("Gemini candidate content contained no usable text.")
 
-        raw_text = parts[0].get("text") if isinstance(parts[0], dict) else None
-        if not isinstance(raw_text, str) or not raw_text.strip():
-            raise GeminiResponseError("Gemini candidate part contained empty text.")
-
+        raw_text = "\n".join(text_parts).strip()
         cleaned = _strip_markdown_fences(raw_text)
+        parsed: Any = None
         try:
             parsed = json.loads(cleaned)
-        except ValueError as exc:
-            raise GeminiResponseError("Gemini output text was not valid JSON.") from exc
+        except ValueError:
+            candidate_json = _extract_first_json_object(cleaned)
+            if candidate_json:
+                try:
+                    parsed = json.loads(candidate_json)
+                except ValueError:
+                    parsed = None
+            if parsed is None:
+                raise GeminiResponseError("Gemini output text was not valid JSON.")
 
         if not isinstance(parsed, dict):
             raise GeminiResponseError("Gemini JSON output must be a JSON object.")

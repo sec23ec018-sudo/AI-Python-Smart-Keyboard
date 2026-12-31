@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "PyKey Companion — AI Python Smart Keyboard",
   "short_name": "PyKey",
-  "version": "0.1.0",
-  "description": "AI-powered Python problem analyzer, code preview, and visible user-controlled smart keyboard for the local practice editor.",
+  "version": "0.3.1",
+  "description": "AI-powered Python problem analyzer, code generator, solution verifier, 600-point progress tracker, and visible user-controlled smart keyboard for SkillRack practice pages and the local practice editor.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -46,6 +46,30 @@
       "js": [
         "content.js"
       ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.skillrack.com/*"
+      ],
+      "js": [
+        "adapters/skillrack-adapter.js",
+        "adapters/skillrack-challenge-adapter.js",
+        "adapters/skillrack-progress.js",
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.skillrack.com/*"
+      ],
+      "js": [
+        "adapters/skillrack-page-bridge.js"
+      ],
+      "world": "MAIN",
+      "all_frames": true,
       "run_at": "document_idle"
     }
   ]

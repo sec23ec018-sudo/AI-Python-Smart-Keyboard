@@ -33,12 +33,13 @@
       </span>
       <span id="editor-status-pill" class="status-pill" data-tone="danger">
         <span class="status-dot"></span>
-        <span id="editor-status-text">Local Editor: Checking...</span>
+        <span id="editor-status-text">Editor: Checking...</span>
       </span>
       <span id="keyboard-status-pill" class="status-pill" data-tone="info">
         <span class="status-dot"></span>
         <span id="keyboard-status-text">Keyboard: Idle</span>
       </span>
+      <span id="active-question-badge" class="status-pill" data-tone="warning">Question: None</span>
     </section>
 
     <div id="alert-box" class="alert alert-error hidden" role="alert">
@@ -51,16 +52,49 @@
       <span id="loading-text">Processing...</span>
     </div>
 
+    <section class="card" id="skillrack-progress-card">
+      <div class="card-header">
+        <h2 class="card-title">SkillRack 600-Point Progress</h2>
+        <button id="skillrack-progress-refresh-btn" type="button" class="btn btn-ghost" title="Read visible progress from the active SkillRack page">Check Progress</button>
+      </div>
+      <div id="progress-points-label" class="progress-heading">Points: — / 600</div>
+      <div class="progress-track" aria-hidden="true">
+        <div id="progress-bar-fill" class="progress-fill"></div>
+      </div>
+      <div id="progress-milestone-label" class="meta-text">Milestone: not checked — open SkillRack or click Check Progress</div>
+      <div id="progress-counts-label" class="meta-text">Completed practice programs: — · Pending programs: —</div>
+      <div id="progress-evidence-label" class="meta-text">No SkillRack page data captured yet.</div>
+      <p class="meta-text">Read only from visible SkillRack page text; never estimated, fabricated, or modified. Open your SkillRack profile/progress page and click Check Progress.</p>
+    </section>
+
+
     <section class="card">
       <div class="card-header">
         <h2 class="card-title">Python Question</h2>
-        <span id="question-char-count" class="meta-text">0 chars</span>
+        <div class="header-actions">
+          <button id="read-question-btn" type="button" class="btn btn-ghost" title="Read visible question from SkillRack">Read Question</button>
+          <span id="question-char-count" class="meta-text">0 chars</span>
+        </div>
       </div>
       <textarea
         id="question-input"
         class="question-input"
         placeholder="Paste or type a Python coding problem here..."
       ></textarea>
+      <div class="inline-controls">
+        <label>
+          Mode:
+          <select id="generation-mode-select" class="select-input">
+            <option value="auto" selected>Auto (Detect)</option>
+            <option value="complete_program">Complete Program</option>
+            <option value="fill_missing_lines">Fill Missing Lines</option>
+            <option value="edit_existing_code">Edit Existing Code</option>
+            <option value="fill_in_the_blank">Fill-in-the-Blank (SkillRack Challenge)</option>
+            <option value="error_correction">Error Correction</option>
+            <option value="debug_existing_code">Debug Existing Code</option>
+          </select>
+        </label>
+      </div>
       <div class="btn-row">
         <button id="analyze-btn" type="button" class="btn btn-secondary">Analyze Question</button>
         <button id="generate-btn" type="button" class="btn btn-primary">Generate Python Code</button>
@@ -78,6 +112,7 @@
       <div class="card-header">
         <h2 class="card-title">Generated Python Code</h2>
         <div class="header-actions">
+          <span id="solution-status-badge" class="status-pill" data-tone="info">Solution: Not validated</span>
           <button id="validate-btn" type="button" class="btn btn-ghost" disabled>Validate</button>
           <button id="copy-code-btn" type="button" class="btn btn-ghost" disabled>Copy</button>
         </div>
@@ -92,12 +127,33 @@
 
     <section class="card">
       <div class="card-header">
-        <h2 class="card-title">Controlled Test Execution</h2>
-        <button id="run-test-btn" type="button" class="btn btn-secondary" disabled>Run Test</button>
+        <h2 class="card-title">Testing &amp; Verification</h2>
+        <div class="header-actions">
+          <button id="run-test-btn" type="button" class="btn btn-secondary" disabled>Run Test</button>
+          <button id="verify-btn" type="button" class="btn btn-secondary" disabled>Verify Solution</button>
+        </div>
       </div>
       <textarea id="test-stdin-input" class="io-mini" placeholder="Optional stdin..."></textarea>
       <textarea id="test-expected-input" class="io-mini" placeholder="Optional expected output..."></textarea>
+      <label class="checkbox-label">
+        <input id="improve-on-failure-checkbox" type="checkbox" />
+        <span>Ask AI to fix the solution if tests fail (one attempt, then re-verify)</span>
+      </label>
       <div id="test-result-banner" class="result-banner hidden"></div>
+      <div id="verify-result-banner" class="result-banner hidden"></div>
+    </section>
+
+    <section class="card" id="dc-dt-prep-card">
+      <div class="card-header">
+        <h2 class="card-title">DC &amp; DT Preparation</h2>
+        <button id="prep-btn" type="button" class="btn btn-secondary" disabled>Prepare Topic</button>
+      </div>
+      <div id="prep-status-label" class="meta-text">Locked — reach the 600-point milestone (detected from SkillRack) or confirm 600+ points manually.</div>
+      <div class="inline-controls">
+        <button id="prep-unlock-btn" type="button" class="btn btn-ghost">Confirm 600+ points manually</button>
+      </div>
+      <p class="meta-text">Preparation only: concepts, hints, similar practice questions, sample I/O, debugging and syntax help. No final answer is generated for the assessment question, and live graded assessments are never auto-answered or submitted.</p>
+      <div id="prep-output" class="prep-output hidden"></div>
     </section>
 
     <section class="card">
@@ -143,7 +199,7 @@
     </section>
 
     <footer class="footer-note">
-      Local practice editor only · Visible user-controlled automation
+      Local practice editor &amp; authorized SkillRack pages · Visible user-controlled automation
     </footer>
   </main>
   <script type="module" src="sidepanel.js"></script>

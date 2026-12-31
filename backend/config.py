@@ -59,7 +59,7 @@ class Settings:
     """Application settings sourced from environment variables."""
 
     app_name: str = "PyKey Companion API"
-    app_version: str = "0.6.0"
+    app_version: str = "0.7.0"
     app_env: str = field(default_factory=lambda: os.getenv("APP_ENV", "development"))
     app_debug: bool = field(default_factory=lambda: _parse_bool(os.getenv("APP_DEBUG"), False))
     app_host: str = field(default_factory=lambda: os.getenv("APP_HOST", "127.0.0.1"))
@@ -84,6 +84,10 @@ class Settings:
         default_factory=lambda: _parse_bool(
             os.getenv("VALIDATOR_ENABLE_SUBPROCESS_EXECUTION"), False
         )
+    )
+    log_level: str = field(default_factory=lambda: (os.getenv("LOG_LEVEL") or "info").upper())
+    max_request_body_bytes: int = field(
+        default_factory=lambda: int(os.getenv("MAX_REQUEST_BODY_BYTES", "2000000"))
     )
     validator_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("VALIDATOR_TIMEOUT_SECONDS", "3"))
@@ -115,3 +119,4 @@ class Settings:
 def get_settings() -> Settings:
     """Return cached application settings instance."""
     return Settings()
+
